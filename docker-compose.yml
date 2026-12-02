@@ -50,16 +50,16 @@ services:
     networks:
       - top-ticketify_app-network
 
-  rabbitmq_service:
-    image: rabbitmq:3-management
-    container_name: top-ticketify-rabbitmq
-    ports:
-      - "5672:5672"
-      - "15672:15672"
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-    networks:
-      - top-ticketify_app-network
+  # rabbitmq_service:
+  #   image: rabbitmq:3-management
+  #   container_name: top-ticketify-rabbitmq
+  #   ports:
+  #     - "5672:5672"
+  #     - "15672:15672"
+  #   volumes:
+  #     - rabbitmq_data:/var/lib/rabbitmq
+  #   networks:
+  #     - top-ticketify_app-network
 
   stripe_service:
     image: stripe/stripe-cli:v1.32.0
