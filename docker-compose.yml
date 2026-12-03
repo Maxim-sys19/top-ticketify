@@ -42,13 +42,13 @@ services:
       - "1080:1080"
       - "1025:1025"
 
-  redis_service:
-    image: redis:latest
-    container_name: redis_service_top_ticketify
-    ports:
-      - "6379:6379"
-    networks:
-      - top-ticketify_app-network
+  # redis_service:
+  #   image: redis:latest
+  #   container_name: redis_service_top_ticketify
+  #   ports:
+  #     - "6379:6379"
+  #   networks:
+  #     - top-ticketify_app-network
 
   # rabbitmq_service:
   #   image: rabbitmq:3-management
