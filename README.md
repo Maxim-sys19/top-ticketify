@@ -1,4 +1,3 @@
-
 ## 🎟️ Ticketify
 
 ### Full-Stack Transportation & Ticket Booking Platform
@@ -14,6 +13,7 @@ A hands-on full-stack project combining **React**, **NestJS**, and
 [![Kubernetes](https://img.shields.io/badge/Kubernetes-Minikube-326CE5?logo=kubernetes&logoColor=white)](https://kubernetes.io/)
 [![NGINX](https://img.shields.io/badge/NGINX-Gateway-009639?logo=nginx&logoColor=white)](https://nginx.org/)
 [![MySQL](https://img.shields.io/badge/MySQL-Database-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
+[![Redis](https://img.shields.io/badge/Redis-Cache-DC382D?logo=redis&logoColor=white)](https://redis.io/)
 [![RabbitMQ](https://img.shields.io/badge/RabbitMQ-Messaging-FF6600?logo=rabbitmq&logoColor=white)](https://www.rabbitmq.com/)
 
 ## Table of Contents
@@ -46,7 +46,7 @@ remains a single NestJS application, while its business modules and
 integration patterns are being developed with clear boundaries in mind.
 
 Current deployment status: React and NestJS run locally on the
-development machine. NGINX, MySQL, RabbitMQ, and Gateway API
+development machine. NGINX, MySQL, RabbitMQ, Redis, and Gateway API
 infrastructure run in a local Minikube cluster. The application frontend
 and backend have not yet been deployed as Kubernetes workloads.
 
@@ -176,8 +176,8 @@ A major technical focus of Ticketify is learning how to expose and route
 API traffic through Kubernetes networking components.
 
 The local Kubernetes environment uses Minikube. At the current
-stage, NGINX, MySQL, RabbitMQ, and Gateway API components run inside
-the cluster, while the React frontend and NestJS backend remain on the
+stage, NGINX, MySQL, RabbitMQ, Redis, and Gateway API components run
+inside the cluster, while the React frontend and NestJS backend remain on the
 Linux host machine.
 
 ### Current Deployment Topology
@@ -196,11 +196,16 @@ flowchart TB
         RabbitSystemd["systemd User Service<br/>Ticketify RabbitMQ Tunnel"]
         RabbitForward["kubectl port-forward<br/>localhost:5672 → rabbitmq:5672<br/>localhost:15672 → rabbitmq:15672"]
 
+        RedisSystemd["systemd User Service<br/>Ticketify Redis Tunnel"]
+        RedisForward["kubectl port-forward<br/>localhost:6379 → redis:6379"]
+
         MySQLSystemd --> MySQLForward
         RabbitSystemd --> RabbitForward
+        RedisSystemd --> RedisForward
 
         Nest -->|"MySQL connection<br/>localhost:3307"| MySQLForward
         Nest -->|"AMQP connection<br/>localhost:5672"| RabbitForward
+        Nest -->|"Redis connection<br/>localhost:6379"| RedisForward
     end
 
     subgraph Cluster["Minikube Kubernetes Cluster"]
@@ -222,6 +227,9 @@ flowchart TB
         RabbitPVC["PersistentVolumeClaim<br/>rabbitmq-data-rabbitmq-0"]
         RabbitSecret["Secret<br/>rabbitmq-auth"]
 
+        RedisSvc["Redis Service<br/>ClusterIP: 6379"]
+        RedisPod["Redis Deployment / Pod"]
+
         Gateway --> Route
         Route --> Nginx
         Nginx --> BackendSvc
@@ -235,6 +243,8 @@ flowchart TB
         RabbitHeadless -.-> RabbitPod
         RabbitPod --> RabbitPVC
         RabbitPod -.-> RabbitSecret
+
+        RedisSvc --> RedisPod
     end
 
     Browser --> React
@@ -243,6 +253,7 @@ flowchart TB
 
     MySQLForward -.->|"kubectl port-forward"| MysqlSvc
     RabbitForward -.->|"kubectl port-forward"| RabbitSvc
+    RedisForward -.->|"kubectl port-forward"| RedisSvc
 ```
 
 The React frontend and NestJS backend currently run on the host machine
@@ -251,13 +262,14 @@ rather than as Kubernetes workloads.
 A Kubernetes Service and manually configured EndpointSlice provide
 connectivity from the cluster to the host-based backend.
 
-MySQL and RabbitMQ run inside Minikube. Since NestJS runs on the host,
-systemd user services keep `kubectl port-forward` processes running and
+MySQL, RabbitMQ, and Redis run inside Minikube. Since NestJS runs on the
+host, systemd user services keep `kubectl port-forward` processes running and
 forward local host ports to the corresponding Kubernetes Services:
 
 - MySQL: `localhost:3307` → `mysql:3306`.
 - RabbitMQ AMQP: `localhost:5672` → `rabbitmq:5672`.
 - RabbitMQ Management UI: `localhost:15672` → `rabbitmq:15672`.
+- Redis: `localhost:6379` → `redis:6379`.
 
 This is a local development and learning setup, not a production
 deployment architecture.
@@ -272,6 +284,7 @@ deployment architecture.
 | NGINX NodePort | `http://192.168.49.2:32204` | Direct NGINX access |
 | RabbitMQ Management UI | `http://localhost:15672` | RabbitMQ management interface |
 | RabbitMQ AMQP | `amqp://localhost:5672` | Local backend connection via port-forward |
+| Redis | `localhost:6379` | Local backend connection via port-forward |
 
 The values above describe the current local environment and may change
 when Minikube resources are recreated or reconfigured.
@@ -306,6 +319,7 @@ The local Kubernetes environment currently includes:
   host-based NestJS process.
 - MySQL Deployment, Service, PersistentVolumeClaim, and Secret.
 - RabbitMQ StatefulSet, Services, PersistentVolumeClaim, and Secret.
+- Redis Deployment and ClusterIP Service.
 - ConfigMaps --- non-sensitive configuration.
 - Secrets --- sensitive configuration where applicable.
 
@@ -516,6 +530,124 @@ The RabbitMQ broker can run independently in Kubernetes. When NestJS
 starts, its initialization code connects to the broker and declares
 the exchanges, queues, and bindings required for application messaging.
 
+### Redis Deployment
+
+Redis is deployed inside the local Minikube cluster in the
+`ticketify-dev` namespace.
+
+Unlike RabbitMQ, Redis is managed through a Kubernetes Deployment
+rather than a StatefulSet.
+
+The current Redis instance is used as an application cache. The original
+Docker Compose configuration did not define persistent storage or
+authentication for Redis, so the Kubernetes deployment currently keeps
+the same basic approach.
+
+The Redis deployment consists of the following Kubernetes resources:
+
+- Deployment (`redis`) --- manages the Redis Pod.
+- ClusterIP Service (`redis`) --- provides stable network access to Redis.
+
+No Headless Service is required for the current single-instance Redis
+deployment. Applications connect through the regular ClusterIP Service.
+
+No PersistentVolumeClaim is currently configured because Redis is used
+as a cache in this environment. Cached data can be reconstructed from
+the primary data source when necessary.
+
+#### Kubernetes Service
+
+| Setting | Value |
+|---|---|
+| Service name | `redis` |
+| Namespace | `ticketify-dev` |
+| Service type | `ClusterIP` |
+| Service port | `6379` |
+| Internal DNS | `redis.ticketify-dev.svc.cluster.local` |
+
+The ClusterIP is dynamically assigned and may change when the Service
+is recreated.
+
+Applications running inside the same Kubernetes namespace can connect
+to Redis using the short DNS name `redis`.
+
+Applications in other namespaces can use the full internal DNS name:
+
+`redis.ticketify-dev.svc.cluster.local`
+
+#### Deployment Configuration
+
+The Redis Deployment currently uses:
+
+| Setting | Value |
+|---|---|
+| Deployment name | `redis` |
+| Namespace | `ticketify-dev` |
+| Container image | `redis:latest` |
+| Container port | `6379` |
+| Replicas | `1` |
+| Readiness probe | `redis-cli ping` |
+| Liveness probe | `redis-cli ping` |
+
+The Deployment manages the Redis Pod and Kubernetes recreates the Pod
+if it becomes unavailable.
+
+The current configuration uses one Redis replica. It is a local
+development setup and does not provide Redis high availability.
+
+#### Local Development Access
+
+The NestJS backend currently runs on the Linux host machine, so it
+cannot directly use Kubernetes-only Service DNS.
+
+A systemd user service keeps the following `kubectl port-forward`
+command running:
+
+```bash
+kubectl port-forward svc/redis 6379:6379 -n ticketify-dev
+```
+
+The local port is forwarded as follows:
+
+| Host address | Kubernetes Service port | Purpose |
+|---|---|---|
+| `localhost:6379` | `redis:6379` | Redis connection from NestJS |
+
+The systemd user service is named:
+
+`ticketify-redis-tunnel.service`
+
+It can be managed with:
+
+```bash
+# Start the tunnel
+systemctl --user start ticketify-redis-tunnel.service
+
+# Check service status
+systemctl --user status ticketify-redis-tunnel.service
+
+# Enable automatic startup
+systemctl --user enable ticketify-redis-tunnel.service
+
+# Stop the tunnel
+systemctl --user stop ticketify-redis-tunnel.service
+```
+
+The NestJS backend connects to Redis through its local host and port:
+
+```env
+REDIS_HOST=localhost
+REDIS_PORT=6379
+```
+
+Since the backend runs on the host machine, `localhost:6379` is used
+instead of the Kubernetes Service DNS name.
+
+When the backend is eventually deployed inside Kubernetes, it can
+connect directly to the Redis Service using:
+
+`redis:6379`
+
 ### Current Environment Values
 
 | Setting | Current value |
@@ -527,6 +659,7 @@ the exchanges, queues, and bindings required for application messaging.
 | Gateway controller namespace | `nginx-gateway` |
 | RabbitMQ AMQP local port | `5672` |
 | RabbitMQ Management local port | `15672` |
+| Redis local port | `6379` |
 
 These are environment-specific values, not fixed defaults for every
 installation.
@@ -545,7 +678,8 @@ top-ticketify/
 
 Kubernetes manifests are maintained under `nest_server/k8s/`. They
 describe the local cluster resources, including namespace configuration,
-backend connectivity, NGINX, Gateway API, MySQL, and RabbitMQ resources.
+backend connectivity, NGINX, Gateway API, MySQL, RabbitMQ, and Redis
+resources.
 
 ## 🚀 Getting Started
 
@@ -578,14 +712,19 @@ secrets.
 
 ### 3. Start Local Infrastructure Dependencies
 
-The Compose configuration provides local supporting services. Review the
-service names and required environment variables in
-`docker-compose.yml`, then start the required dependencies.
+MySQL, RabbitMQ, and Redis are currently deployed inside the local
+Minikube Kubernetes cluster.
 
-For example, if these service names match the current Compose file:
+Use Docker Compose only for services that are still managed by the
+Compose configuration, such as MailDev, if applicable.
+
+Review the service names and required environment variables in
+`docker-compose.yml` before starting them.
+
+For example, if `maildev` is still defined in the current Compose file:
 
 ```bash
-docker compose --env-file ./nest_server/.env up -d db_service redis_service rabbitmq_service maildev
+docker compose --env-file ./nest_server/.env up -d maildev
 ```
 
 Start the Stripe CLI service separately when webhook testing is needed
@@ -594,8 +733,12 @@ and its credentials are configured.
 The NestJS service definition is currently not enabled in Docker
 Compose. The backend is started separately on the host machine.
 
-For the Kubernetes-based MySQL and RabbitMQ setup, make sure Minikube
-is running and the corresponding systemd tunnel services are active.
+For the Kubernetes-based infrastructure, make sure Minikube is running
+and the corresponding systemd tunnel services are active:
+
+- `ticketify-mysql-tunnel.service`
+- `ticketify-rabbitmq-tunnel.service`
+- `ticketify-redis-tunnel.service`
 
 ### 4. Start the Backend
 
@@ -608,9 +751,14 @@ npm run start:dev
 Configure the backend environment variables and database connection
 before starting the application.
 
-For the current Kubernetes RabbitMQ setup, ensure that
-`ticketify-rabbitmq-tunnel.service` is running and the AMQP URL points
-to `localhost:5672`.
+For the current Kubernetes infrastructure, ensure that the MySQL,
+RabbitMQ, and Redis tunnel services are running.
+
+The local backend connection settings are:
+
+- MySQL: `localhost:3307`.
+- RabbitMQ AMQP: `localhost:5672`.
+- Redis: `localhost:6379`.
 
 The current local backend port is `8000`.
 
@@ -764,6 +912,52 @@ systemctl --user status ticketify-rabbitmq-tunnel.service
 The Management UI should be available at:
 
 `http://localhost:15672`
+
+</details>
+
+<details>
+<summary><strong>NestJS cannot connect to Redis</strong></summary>
+
+Check that the Redis Pod is running:
+
+```bash
+kubectl get pods -n ticketify-dev
+```
+
+Check the Redis Deployment and Service:
+
+```bash
+kubectl get deployment redis -n ticketify-dev
+kubectl get svc redis -n ticketify-dev
+kubectl get endpoints redis -n ticketify-dev
+```
+
+Check the tunnel service:
+
+```bash
+systemctl --user status ticketify-redis-tunnel.service
+```
+
+Verify that local port `6379` is listening:
+
+```bash
+ss -lntp | grep 6379
+```
+
+Test the local Redis connection:
+
+```bash
+redis-cli -h localhost -p 6379 ping
+```
+
+A successful connection should return:
+
+```text
+PONG
+```
+
+Verify that the NestJS Redis configuration uses `localhost` and port
+`6379` while the backend is running on the host machine.
 
 </details>
 
