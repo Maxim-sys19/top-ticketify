@@ -15,6 +15,7 @@ A hands-on full-stack project combining **React**, **NestJS**, and
 [![MySQL](https://img.shields.io/badge/MySQL-Database-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
 [![Redis](https://img.shields.io/badge/Redis-Cache-DC382D?logo=redis&logoColor=white)](https://redis.io/)
 [![RabbitMQ](https://img.shields.io/badge/RabbitMQ-Messaging-FF6600?logo=rabbitmq&logoColor=white)](https://www.rabbitmq.com/)
+[![MailDev](https://img.shields.io/badge/%E2%9C%89-MailDev_Email_Testing-4B6BFB?logoColor=white)](https://maildev.github.io/maildev/)
 
 ## Table of Contents
 
@@ -46,7 +47,7 @@ remains a single NestJS application, while its business modules and
 integration patterns are being developed with clear boundaries in mind.
 
 Current deployment status: React and NestJS run locally on the
-development machine. NGINX, MySQL, RabbitMQ, Redis, and Gateway API
+development machine. NGINX, MySQL, RabbitMQ, Redis, MailDev, and Gateway API
 infrastructure run in a local Minikube cluster. The application frontend
 and backend have not yet been deployed as Kubernetes workloads.
 
@@ -113,7 +114,9 @@ flowchart TD
     Redis[("Redis")]
     RabbitMQ["RabbitMQ"]
     Stripe["Stripe API"]
-    Mail["Email / MailDev"]
+    Mail["MailDev (SMTP / Web UI)"]
+    MailDevSvc["MailDev Service (ClusterIP)"]
+    MailDevPod["MailDev Deployment / Pod"]
 
     User --> Frontend
     Frontend --> RTK
@@ -125,6 +128,8 @@ flowchart TD
     Backend --> RabbitMQ
     Backend --> Stripe
     Backend --> Mail
+    Mail --> MailDevSvc
+    MailDevSvc --> MailDevPod
 ```
 
 The diagram shows the intended API request path through the gateway and
@@ -167,7 +172,7 @@ already been split into microservices.
 | MySQL | Relational data persistence |
 | Redis | Caching and Redis-backed functionality |
 | RabbitMQ | Asynchronous messaging |
-| MailDev | Inspecting emails during development |
+| MailDev | Capturing and inspecting test emails during development |
 | Stripe CLI | Forwarding Stripe webhook events to the local backend |
 
 ## 🌐 Infrastructure & Networking
@@ -176,7 +181,7 @@ A major technical focus of Ticketify is learning how to expose and route
 API traffic through Kubernetes networking components.
 
 The local Kubernetes environment uses Minikube. At the current
-stage, NGINX, MySQL, RabbitMQ, Redis, and Gateway API components run
+stage, NGINX, MySQL, RabbitMQ, Redis, MailDev, and Gateway API components run
 inside the cluster, while the React frontend and NestJS backend remain on the
 Linux host machine.
 
@@ -199,13 +204,19 @@ flowchart TB
         RedisSystemd["systemd User Service<br/>Ticketify Redis Tunnel"]
         RedisForward["kubectl port-forward<br/>localhost:6379 → redis:6379"]
 
+        MailDevSystemd["systemd User Service<br/>Ticketify MailDev Tunnel"]
+        MailDevForward["kubectl port-forward<br/>localhost:1025 → maildev:1025<br/>localhost:1080 → maildev:1080"]
+
         MySQLSystemd --> MySQLForward
         RabbitSystemd --> RabbitForward
         RedisSystemd --> RedisForward
+        MailDevSystemd --> MailDevForward
 
         Nest -->|"MySQL connection<br/>localhost:3307"| MySQLForward
         Nest -->|"AMQP connection<br/>localhost:5672"| RabbitForward
         Nest -->|"Redis connection<br/>localhost:6379"| RedisForward
+        Nest -->|"SMTP connection<br/>localhost:1025"| MailDevForward
+        Browser -->|"MailDev Web UI<br/>localhost:1080"| MailDevForward
     end
 
     subgraph Cluster["Minikube Kubernetes Cluster"]
@@ -230,6 +241,9 @@ flowchart TB
         RedisSvc["Redis Service<br/>ClusterIP: 6379"]
         RedisPod["Redis Deployment / Pod"]
 
+        MailDevSvc["MailDev Service<br/>ClusterIP: 1025, 1080"]
+        MailDevPod["MailDev Deployment / Pod"]
+
         Gateway --> Route
         Route --> Nginx
         Nginx --> BackendSvc
@@ -245,6 +259,8 @@ flowchart TB
         RabbitPod -.-> RabbitSecret
 
         RedisSvc --> RedisPod
+
+        MailDevSvc --> MailDevPod
     end
 
     Browser --> React
@@ -254,6 +270,7 @@ flowchart TB
     MySQLForward -.->|"kubectl port-forward"| MysqlSvc
     RabbitForward -.->|"kubectl port-forward"| RabbitSvc
     RedisForward -.->|"kubectl port-forward"| RedisSvc
+    MailDevForward -.->|"kubectl port-forward"| MailDevSvc
 ```
 
 The React frontend and NestJS backend currently run on the host machine
@@ -262,7 +279,7 @@ rather than as Kubernetes workloads.
 A Kubernetes Service and manually configured EndpointSlice provide
 connectivity from the cluster to the host-based backend.
 
-MySQL, RabbitMQ, and Redis run inside Minikube. Since NestJS runs on the
+MySQL, RabbitMQ, Redis, and MailDev run inside Minikube. Since NestJS runs on the
 host, systemd user services keep `kubectl port-forward` processes running and
 forward local host ports to the corresponding Kubernetes Services:
 
@@ -270,6 +287,8 @@ forward local host ports to the corresponding Kubernetes Services:
 - RabbitMQ AMQP: `localhost:5672` → `rabbitmq:5672`.
 - RabbitMQ Management UI: `localhost:15672` → `rabbitmq:15672`.
 - Redis: `localhost:6379` → `redis:6379`.
+- MailDev SMTP: `localhost:1025` → `maildev:1025`.
+- MailDev Web UI: `localhost:1080` → `maildev:1080`.
 
 This is a local development and learning setup, not a production
 deployment architecture.
@@ -285,6 +304,8 @@ deployment architecture.
 | RabbitMQ Management UI | `http://localhost:15672` | RabbitMQ management interface |
 | RabbitMQ AMQP | `amqp://localhost:5672` | Local backend connection via port-forward |
 | Redis | `localhost:6379` | Local backend connection via port-forward |
+| MailDev SMTP | `localhost:1025` | Local backend SMTP connection via port-forward |
+| MailDev Web UI | `http://localhost:1080` | Inspect captured development emails |
 
 The values above describe the current local environment and may change
 when Minikube resources are recreated or reconfigured.
@@ -320,6 +341,7 @@ The local Kubernetes environment currently includes:
 - MySQL Deployment, Service, PersistentVolumeClaim, and Secret.
 - RabbitMQ StatefulSet, Services, PersistentVolumeClaim, and Secret.
 - Redis Deployment and ClusterIP Service.
+- MailDev Deployment and ClusterIP Service.
 - ConfigMaps --- non-sensitive configuration.
 - Secrets --- sensitive configuration where applicable.
 
@@ -648,6 +670,97 @@ connect directly to the Redis Service using:
 
 `redis:6379`
 
+### MailDev Deployment
+
+MailDev is deployed inside the local Minikube cluster in the
+`ticketify-dev` namespace. It captures outgoing development emails so
+they can be inspected through its web interface without sending them
+to real recipients.
+
+The MailDev deployment consists of the following Kubernetes resources:
+
+- Deployment (`maildev`) --- manages the MailDev Pod.
+- ClusterIP Service (`maildev`) --- provides stable in-cluster access to
+  the SMTP server and Web UI.
+
+No PersistentVolumeClaim or Secret is currently configured for MailDev.
+It is used as a development email-capture tool, and its current setup
+does not require persistent message storage or authentication.
+
+#### Kubernetes Service
+
+| Setting | Value |
+|---|---|
+| Service name | `maildev` |
+| Namespace | `ticketify-dev` |
+| Service type | `ClusterIP` |
+| SMTP service port | `1025` |
+| Web UI service port | `1080` |
+| Internal DNS | `maildev.ticketify-dev.svc.cluster.local` |
+
+Applications running in the same Kubernetes namespace can connect to
+MailDev using the short DNS name `maildev`. Applications in other
+namespaces can use the full internal DNS name.
+
+#### Local Development Access
+
+The NestJS backend currently runs on the Linux host machine, so it
+cannot directly use Kubernetes-only Service DNS.
+
+A systemd user service keeps the following `kubectl port-forward`
+command running:
+
+```bash
+kubectl port-forward svc/maildev 1025:1025 1080:1080 -n ticketify-dev
+```
+
+The local ports are forwarded as follows:
+
+| Host address | Kubernetes Service port | Purpose |
+|---|---|---|
+| `localhost:1025` | `maildev:1025` | SMTP connection from NestJS |
+| `localhost:1080` | `maildev:1080` | MailDev Web UI |
+
+The systemd user service is named:
+
+`ticketify-maildev-tunnel.service`
+
+It can be managed with:
+
+```bash
+# Start the tunnel
+systemctl --user start ticketify-maildev-tunnel.service
+
+# Check service status
+systemctl --user status ticketify-maildev-tunnel.service
+
+# Enable automatic startup
+systemctl --user enable ticketify-maildev-tunnel.service
+
+# Stop the tunnel
+systemctl --user stop ticketify-maildev-tunnel.service
+```
+
+The MailDev Web UI is available at:
+
+`http://localhost:1080`
+
+For local NestJS development, configure the SMTP client to use:
+
+```env
+MAIL_HOST=127.0.0.1
+MAIL_PORT=1025
+MAIL_SECURE=false
+```
+
+Use the environment variable names expected by the application's
+configuration. Do not commit credentials or local environment files.
+
+When NestJS is eventually deployed inside Kubernetes, it can connect
+directly to the MailDev Service using `maildev:1025`. The local
+port-forward tunnel will then only be needed if host access to the
+MailDev Web UI is still desired.
+
 ### Current Environment Values
 
 | Setting | Current value |
@@ -660,6 +773,8 @@ connect directly to the Redis Service using:
 | RabbitMQ AMQP local port | `5672` |
 | RabbitMQ Management local port | `15672` |
 | Redis local port | `6379` |
+| MailDev SMTP local port | `1025` |
+| MailDev Web UI local port | `1080` |
 
 These are environment-specific values, not fixed defaults for every
 installation.
@@ -678,7 +793,7 @@ top-ticketify/
 
 Kubernetes manifests are maintained under `nest_server/k8s/`. They
 describe the local cluster resources, including namespace configuration,
-backend connectivity, NGINX, Gateway API, MySQL, RabbitMQ, and Redis
+backend connectivity, NGINX, Gateway API, MySQL, RabbitMQ, Redis, and MailDev
 resources.
 
 ## 🚀 Getting Started
@@ -712,20 +827,13 @@ secrets.
 
 ### 3. Start Local Infrastructure Dependencies
 
-MySQL, RabbitMQ, and Redis are currently deployed inside the local
-Minikube Kubernetes cluster.
+MySQL, RabbitMQ, Redis, and MailDev are currently deployed inside the local
+Minikube Kubernetes cluster. Do not start a second MailDev instance through
+Docker Compose while the Kubernetes MailDev tunnel is using local ports
+`1025` and `1080`.
 
 Use Docker Compose only for services that are still managed by the
-Compose configuration, such as MailDev, if applicable.
-
-Review the service names and required environment variables in
-`docker-compose.yml` before starting them.
-
-For example, if `maildev` is still defined in the current Compose file:
-
-```bash
-docker compose --env-file ./nest_server/.env up -d maildev
-```
+Compose configuration. Review `docker-compose.yml` before starting them.
 
 Start the Stripe CLI service separately when webhook testing is needed
 and its credentials are configured.
@@ -739,6 +847,7 @@ and the corresponding systemd tunnel services are active:
 - `ticketify-mysql-tunnel.service`
 - `ticketify-rabbitmq-tunnel.service`
 - `ticketify-redis-tunnel.service`
+- `ticketify-maildev-tunnel.service`
 
 ### 4. Start the Backend
 
@@ -752,13 +861,14 @@ Configure the backend environment variables and database connection
 before starting the application.
 
 For the current Kubernetes infrastructure, ensure that the MySQL,
-RabbitMQ, and Redis tunnel services are running.
+RabbitMQ, Redis, and MailDev tunnel services are running.
 
 The local backend connection settings are:
 
 - MySQL: `localhost:3307`.
 - RabbitMQ AMQP: `localhost:5672`.
 - Redis: `localhost:6379`.
+- MailDev SMTP: `localhost:1025`.
 
 The current local backend port is `8000`.
 
@@ -790,7 +900,7 @@ configuration for:
 - JWT secrets and token expiration.
 - Google OAuth credentials.
 - Stripe test credentials and webhook configuration.
-- SMTP or MailDev settings.
+- SMTP or MailDev settings (`127.0.0.1:1025` for local development).
 - Google Maps API key.
 
 Use the environment variable names defined in the project's
@@ -961,6 +1071,48 @@ Verify that the NestJS Redis configuration uses `localhost` and port
 
 </details>
 
+<details>
+<summary><strong>NestJS cannot connect to MailDev</strong></summary>
+
+Check that the MailDev Pod is running:
+
+```bash
+kubectl get pods -n ticketify-dev
+```
+
+Check the MailDev Service and its endpoints:
+
+```bash
+kubectl get svc maildev -n ticketify-dev
+kubectl get endpoints maildev -n ticketify-dev
+```
+
+Check the tunnel service:
+
+```bash
+systemctl --user status ticketify-maildev-tunnel.service
+```
+
+Verify that the local SMTP and Web UI ports are listening:
+
+```bash
+ss -lntp | grep -E '1025|1080'
+```
+
+The MailDev Web UI should be available at:
+
+`http://localhost:1080`
+
+For local NestJS development, verify that the SMTP configuration uses
+`127.0.0.1` and port `1025`.
+
+If `kubectl port-forward` reports that a local port is already in use,
+check whether an old MailDev Docker Compose container or another
+port-forward process is still running. Do not run Docker Compose MailDev
+and the Kubernetes MailDev tunnel on the same local ports simultaneously.
+
+</details>
+
 ## 🧭 Development Roadmap
 
 <details>
@@ -999,7 +1151,7 @@ Through Ticketify, I am developing practical experience in:
   EndpointSlices, NodePorts, and Gateway API routing.
 - Reverse proxy configuration and network troubleshooting.
 - Local Kubernetes-to-host networking with `kubectl port-forward`
-  and systemd user services.
+  and systemd user services for MySQL, RabbitMQ, Redis, and MailDev.
 
 </details>
 
